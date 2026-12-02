@@ -241,22 +241,33 @@ function lettres(n){n=Math.round(Math.abs(num(n)));if(n===0)return 'zéro';const
   if(k)p.push(k===1?'mille':s1000(k).replace(/(cent|vingt)s$/,'$1')+' mille');if(r)p.push(s1000(r));return p.join(' ')}
 
 /* ---------- Données ---------- */
-const COLS=['produits','clients','fournisseurs','employes','depenses','factures','recus','commandes','livraisons','contrats','config'];
+const COLS=['produits','clients','fournisseurs','employes','depenses','factures','recus','commandes','livraisons','contrats','config','commandesWeb'];
 const state={};COLS.forEach(c=>state[c]=[]);
 const S={db:null,dl:null,ready:false,view:'tableau',q:''};
 const LSKEY='boutique-outillage-v1';
 function cfg(){return Object.assign({nom:'Ma Boutique Outillage',adresse:'',ville:'',tel:'',email:'',rccm:'',devise:'GNF',deviseNom:'francs guinéens',pied:'Merci de votre confiance.'},state.config.find(c=>c.id==='boutique')||{})}
 const logo=()=>{const l=state.config.find(c=>c.id==='logo');return l&&l.data?l:null};
+const pubProd=p=>({nom:p.nom||'',ref:p.ref||'',categorie:p.categorie||'',prix:num(p.prixVente),image:p.image||'',dispo:num(p.stock)>0});
+const pubCfg=c=>({nom:c.nom||'',tel:c.tel||'',whatsapp:c.whatsapp||'',email:c.email||'',ville:c.ville||'',adresse:c.adresse||'',devise:c.devise||'GNF'});
+async function mirror(col,id,data,del){if(!S.db)return;try{const V=S.db.collection('vitrine');
+  if(col==='produits'){const r=V.doc('p_'+id);if(del||data.web==='Non')await r.delete();else await r.set(pubProd(data))}
+  else if(col==='config'&&id==='boutique'&&!del)await V.doc('boutique').set(pubCfg(data));
+  else if(col==='config'&&id==='logo'){const r=V.doc('logo');if(del)await r.delete();else await r.set({data:data.data,w:data.w||0,h:data.h||0})}
+  }catch(e){console.warn('Site web : synchronisation impossible',e)}}
+async function syncSite(){const V=S.db.collection('vitrine');const live=new Set();
+  for(const p of state.produits){if(p.web==='Non')continue;live.add('p_'+p.id);await V.doc('p_'+p.id).set(pubProd(p))}
+  const old=await V.get();for(const d of old.docs)if(d.id.startsWith('p_')&&!live.has(d.id))await d.ref.delete();
+  await V.doc('boutique').set(pubCfg(cfg()));const lg=logo();if(lg)await V.doc('logo').set({data:lg.data,w:lg.w||0,h:lg.h||0});return live.size}
 const store={
   async save(col,id,data){
     if(!S.ready)throw {message:'les données sont encore en cours de chargement'};
     data=JSON.parse(JSON.stringify(strip(data)));
-    if(S.db){const ref=id?S.db.collection(col).doc(id):S.db.collection(col).doc();await ref.set(data);return ref.id}
+    if(S.db){const ref=id?S.db.collection(col).doc(id):S.db.collection(col).doc();await ref.set(data);await mirror(col,ref.id,data);return ref.id}
     id=id||Date.now().toString(36)+Math.random().toString(36).slice(2,7);
     const i=state[col].findIndex(x=>x.id===id);const row={id,...data};
     if(i>=0)state[col][i]=row;else state[col].push(row);saveLocal();refresh();return id},
   async remove(col,id){
-    if(S.db){await S.db.collection(col).doc(id).delete();return}
+    if(S.db){await S.db.collection(col).doc(id).delete();await mirror(col,id,null,true);return}
     state[col]=state[col].filter(x=>x.id!==id);saveLocal();refresh()}
 };
 function saveLocal(){try{localStorage.setItem(LSKEY,JSON.stringify(state))}catch(e){}}
@@ -299,8 +310,11 @@ const E={
     cols:[['image','Photo','img'],['ref','Réf.'],['nom','Désignation'],['categorie','Catégorie'],['prixAchat','Prix d\'achat','m'],['prixVente','Prix de vente','m'],['stock','Stock','stock']],
     fields:()=>[{k:'ref',label:'Référence'},{k:'nom',label:'Désignation',req:1},{k:'categorie',label:'Catégorie',type:'select',options:CAT_PROD},
       {k:'fournisseurId',label:'Fournisseur habituel',type:'select',options:[['','Aucun'],...state.fournisseurs.map(f=>[f.id,f.nom])]},
-      {k:'prixAchat',label:'Prix d\'achat',type:'number'},{k:'prixVente',label:'Prix de vente',type:'number'},{k:'stock',label:'Quantité en stock',type:'number'},{k:'seuil',label:'Seuil d\'alerte',type:'number',def:5}],
+      {k:'prixAchat',label:'Prix d\'achat',type:'number'},{k:'prixVente',label:'Prix de vente',type:'number'},{k:'stock',label:'Quantité en stock',type:'number'},{k:'seuil',label:'Seuil d\'alerte',type:'number',def:5},{k:'web',label:'Afficher sur le site web',type:'select',options:['Oui','Non'],def:'Oui'}],
     extra:r=>`<button class="btn sm" data-act="stock" data-id="${r.id}">Ajuster le stock</button>`},
+  commandesWeb:{titre:'Commandes web',un:'une commande',nouveau:'Nouvelle commande',tri:'-date',cols:[['date','Date','d'],['ref','Réf.'],['clientNom','Client'],['tel','Téléphone'],['adresse','Adresse'],['resume','Articles'],['total','Total','m'],['statut','Statut']],
+    fields:()=>[{k:'clientNom',label:'Client',req:1},{k:'tel',label:'Téléphone',type:'tel'},{k:'adresse',label:'Adresse de livraison',full:1},{k:'resume',label:'Articles commandés',type:'textarea'},{k:'total',label:'Total',type:'number'},{k:'statut',label:'Statut',type:'select',options:['Nouvelle','En préparation','Livrée','Annulée'],def:'Nouvelle'},{k:'note',label:'Note',type:'textarea'}],
+    extra:r=>r.statut==='Livrée'||r.statut==='Annulée'?'':`<button class="btn sm" data-act="webDone" data-id="${r.id}">Marquer livrée</button>`},
   clients:{titre:'Clients',un:'un client',nouveau:'Nouveau client',tri:'nom',cols:[['nom','Nom'],['tel','Téléphone'],['adresse','Adresse']],
     fields:()=>[{k:'nom',label:'Nom',req:1},{k:'tel',label:'Téléphone',type:'tel'},{k:'adresse',label:'Adresse',full:1}]},
   fournisseurs:{titre:'Fournisseurs',un:'un fournisseur',nouveau:'Nouveau fournisseur',tri:'nom',cols:[['nom','Société'],['contact','Contact'],['tel','Téléphone'],['adresse','Adresse']],
@@ -519,16 +533,16 @@ function dashboard(){const t=today(),mo=t.slice(0,7),F=state.factures;
     <div class="panel"><header><h2>Stock à réapprovisionner</h2><span class="pill ${low.length?'crit':'ok'}">${low.length}</span></header>${low.length?`<div class="scroll"><table><tbody>${low.slice(0,8).map(p=>`<tr><td>${esc(p.nom)}</td><td class="r"><span class="pill ${num(p.stock)<=0?'crit':'warn'}">${grp(p.stock)}</span></td><td class="r sub">seuil ${grp(p.seuil)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">Aucun article sous son seuil d'alerte.</div>`}</div>
   </div>
   <div class="panel"><header><h2>Dernières ventes</h2><a href="#ventes">Tout voir</a></header>${F.length?`<div class="scroll"><table><tbody>${sorted(F,'-date').slice(0,6).map(f=>{const r=num(f.total)-num(f.paye);return `<tr><td>${esc(f.num)}</td><td>${fdate(f.date)}</td><td>${esc(f.clientNom)}</td><td class="r">${money(f.total)}</td><td><span class="pill ${r<=0?'ok':num(f.paye)>0?'warn':'crit'}">${r<=0?'Payée':num(f.paye)>0?'Partielle':'Impayée'}</span></td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">Aucune vente enregistrée.</div>`}</div>`}
-const CFG_FIELDS=[{k:'nom',label:'Nom de la boutique',req:1},{k:'tel',label:'Téléphone'},{k:'email',label:'E-mail'},{k:'ville',label:'Ville'},{k:'adresse',label:'Adresse',full:1},{k:'rccm',label:'RCCM / NIF (affiché sur les documents)',full:1},{k:'devise',label:'Devise (sigle)',req:1},{k:'deviseNom',label:'Devise en toutes lettres',req:1},{k:'pied',label:'Message en bas des factures',full:1}];
+const CFG_FIELDS=[{k:'nom',label:'Nom de la boutique',req:1},{k:'tel',label:'Téléphone'},{k:'email',label:'E-mail'},{k:'whatsapp',label:'WhatsApp pour les commandes du site (avec indicatif, ex. 224620000000)'},{k:'ville',label:'Ville'},{k:'adresse',label:'Adresse',full:1},{k:'rccm',label:'RCCM / NIF (affiché sur les documents)',full:1},{k:'devise',label:'Devise (sigle)',req:1},{k:'deviseNom',label:'Devise en toutes lettres',req:1},{k:'pied',label:'Message en bas des factures',full:1}];
 function parametres(){const c=cfg(),lg=logo();return `<div class="panel"><header><h2>Logo</h2>${lg?'<button class="btn danger" data-act="delLogo">Retirer le logo</button>':''}</header><div class="pad logobox">${lg?`<img src="${lg.data}" alt="Logo actuel">`:''}<label class="fld"><span>${lg?'Remplacer le logo':'Choisir l\'image du logo (PNG ou JPG)'}</span><input type="file" id="logoFile" accept="image/*"></label><span class="sub">Le logo s'affiche dans le menu et en tête des factures, reçus, bons et contrats.</span></div></div>`+`<div class="panel"><header><h2>Informations de la boutique</h2><button class="btn pri" data-act="editCfg">Modifier</button></header><div class="pad"><dl class="info">${CFG_FIELDS.map(f=>`<dt>${esc(f.label)}</dt><dd>${esc(c[f.k])||'<span class="sub">non renseigné</span>'}</dd>`).join('')}</dl></div></div>
-  <p class="sub">Ces informations figurent en tête des factures, reçus, bons de commande, bons de livraison et contrats.</p>`}
+  <p class="sub">Ces informations figurent en tête des factures, reçus, bons de commande, bons de livraison et contrats.</p>`+`<div class="panel"><header><h2>Site web de la boutique</h2><button class="btn pri" data-act="syncSite">Mettre à jour le site</button></header><div class="pad"><p class="sub" style="margin:0">Le site affiche vos articles (nom, photo, prix de vente, disponible ou non) sans jamais montrer vos prix d'achat ni vos quantités. Chaque modification d'un article est envoyée automatiquement. Ce bouton renvoie tout d'un coup : à utiliser une première fois, ou si le site semble en retard. Pour cacher un article du site, mettez « Afficher sur le site web » sur « Non » dans sa fiche.</p></div></div>`}
 
 /* ---------- Navigation ---------- */
-const NAV=[['tableau','Tableau de bord'],['#','Ventes'],['ventes','Ventes et factures'],['recus','Reçus'],['livraisons','Bons de livraison'],['clients','Clients'],['#','Achats et stock'],['inventaire','Inventaire'],['commandes','Bons de commande'],['fournisseurs','Fournisseurs'],['#','Personnel'],['employes','Employés'],['contrats','Contrats'],['#','Finances'],['depenses','Dépenses'],['#','Réglages'],['parametres','Paramètres']];
-const NC={tableau:'#e8590c',ventes:'#1971c2',recus:'#2f9e44',livraisons:'#0c8599',clients:'#9c36b5',inventaire:'#9a6700',commandes:'#6741d9',fournisseurs:'#087f5b',employes:'#a61e4d',contrats:'#4263eb',depenses:'#c92a2a',parametres:'#5c6770'};
+const NAV=[['tableau','Tableau de bord'],['#','Ventes'],['ventes','Ventes et factures'],['recus','Reçus'],['livraisons','Bons de livraison'],['clients','Clients'],['commandesWeb','Commandes web'],['#','Achats et stock'],['inventaire','Inventaire'],['commandes','Bons de commande'],['fournisseurs','Fournisseurs'],['#','Personnel'],['employes','Employés'],['contrats','Contrats'],['#','Finances'],['depenses','Dépenses'],['#','Réglages'],['parametres','Paramètres']];
+const NC={tableau:'#e8590c',ventes:'#1971c2',recus:'#2f9e44',livraisons:'#0c8599',clients:'#9c36b5',commandesWeb:'#d9480f',inventaire:'#9a6700',commandes:'#6741d9',fournisseurs:'#087f5b',employes:'#a61e4d',contrats:'#4263eb',depenses:'#c92a2a',parametres:'#5c6770'};
 const VCOL={ventes:'factures',inventaire:'produits'};
-function renderNav(){const low=state.produits.filter(p=>num(p.stock)<=num(p.seuil)).length;
-  $('#nav').innerHTML=NAV.map(([k,l])=>k==='#'?`<div class="grp">${l}</div>`:`<a href="#${k}" style="--c:${NC[k]}" class="${k===S.view?'on':''}">${l}${k==='inventaire'&&low?`<b>${low}</b>`:''}</a>`).join('');
+function renderNav(){const low=state.produits.filter(p=>num(p.stock)<=num(p.seuil)).length,nw=state.commandesWeb.filter(c=>c.statut==='Nouvelle').length;
+  $('#nav').innerHTML=NAV.map(([k,l])=>k==='#'?`<div class="grp">${l}</div>`:`<a href="#${k}" style="--c:${NC[k]}" class="${k===S.view?'on':''}">${l}${k==='inventaire'&&low?`<b>${low}</b>`:''}${k==='commandesWeb'&&nw?`<b>${nw}</b>`:''}</a>`).join('');
   $('#bname').textContent=cfg().nom;const lg=logo(),im=$('#blogo');im.hidden=!lg;if(lg&&im.getAttribute('src')!==lg.data)im.src=lg.data}
 function renderBar(){const v=S.view,col=VCOL[v]||v;let title='Tableau de bord',btn=`<button class="btn pri" data-act="newFacture">Nouvelle vente</button>`,search=false;
   if(E[col]){title=E[col].titre;btn=`<button class="btn pri" data-act="edit" data-col="${col}">${E[col].nouveau}</button>`;search=true}
@@ -549,6 +563,8 @@ const A={
   delLogo:()=>confirmBox('Retirer le logo ?','Retirer',async()=>{await store.remove('config','logo');toast('Logo retiré')}),
   edit:(id,b)=>editEntity(b.dataset.col,id),
   del:(id,b)=>{const col=b.dataset.col,x=byId(col,id);confirmBox(`Supprimer définitivement « ${esc(x.nom||x.description||'cette fiche')} » ?`,'Supprimer',async()=>{await store.remove(col,id);toast('Supprimé')})},
+  syncSite:()=>run(async()=>{if(!S.db)throw {message:'connexion en ligne requise'};const n=await syncSite();toast('Site mis à jour : '+n+' article'+(n>1?'s':'')+' publié'+(n>1?'s':''))}),
+  webDone:id=>run(async()=>{const r=byId('commandesWeb',id);await store.save('commandesWeb',id,{...r,statut:'Livrée'});toast('Commande marquée livrée')}),
   editCfg:()=>openModal({title:'Informations de la boutique',body:formHTML(CFG_FIELDS,cfg()),submit:async()=>{await store.save('config','boutique',readForm(CFG_FIELDS));closeModal();toast('Enregistré')}}),
   exemples:()=>run(async()=>{const ex=[['MAR-500','Marteau de charpentier 500 g',0,45000,65000,20],['TRV-J6','Jeu de 6 tournevis',0,60000,85000,15],['PIN-UNI','Pince universelle 180 mm',0,35000,50000,18],['CLE-MOL','Clé à molette 250 mm',0,55000,80000,12],['SCI-MET','Scie à métaux 300 mm',0,40000,60000,10],['PER-750','Perceuse à percussion 750 W',1,550000,720000,6],['MEU-115','Meuleuse d\'angle 115 mm',1,380000,495000,5],['MET-5M','Mètre ruban 5 m',3,15000,25000,40],['NIV-60','Niveau à bulle 60 cm',3,50000,75000,8],['DIS-115','Disque à tronçonner 115 mm',4,6000,10000,3]];
     for(const e of ex)await store.save('produits',null,{ref:e[0],nom:e[1]+' (exemple)',categorie:CAT_PROD[e[2]],fournisseurId:'',prixAchat:e[3],prixVente:e[4],stock:e[5],seuil:5});toast('10 articles d\'exemple ajoutés')}),
