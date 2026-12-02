@@ -247,7 +247,8 @@ const S={db:null,dl:null,ready:false,view:'tableau',q:''};
 const LSKEY='boutique-outillage-v1';
 function cfg(){return Object.assign({nom:'Ma Boutique Outillage',adresse:'',ville:'',tel:'',email:'',rccm:'',devise:'GNF',deviseNom:'francs guinéens',pied:'Merci de votre confiance.'},state.config.find(c=>c.id==='boutique')||{})}
 const logo=()=>{const l=state.config.find(c=>c.id==='logo');return l&&l.data?l:null};
-const pubProd=p=>({nom:p.nom||'',ref:p.ref||'',categorie:p.categorie||'',prix:num(p.prixVente),image:p.image||'',dispo:num(p.stock)>0});
+const pname=p=>(p.nom||'')+(p.spec?' – '+p.spec:'');
+const pubProd=p=>({nom:pname(p),ref:p.ref||'',categorie:p.categorie||'',prix:num(p.prixVente),image:p.image||'',dispo:num(p.stock)>0});
 const pubCfg=c=>({nom:c.nom||'',tel:c.tel||'',whatsapp:c.whatsapp||'',email:c.email||'',ville:c.ville||'',adresse:c.adresse||'',devise:c.devise||'GNF'});
 async function mirror(col,id,data,del){if(!S.db)return;try{const V=S.db.collection('vitrine');
   if(col==='produits'){const r=V.doc('p_'+id);if(del||data.web==='Non')await r.delete();else await r.set(pubProd(data))}
@@ -307,10 +308,12 @@ const CAT_DEP=['Achats marchandises','Salaires','Loyer','Transport','Électricit
 const CAT_PROD=['Outillage à main','Outillage électroportatif','Quincaillerie','Mesure & traçage','Consommables','Équipement de protection','Divers'];
 const E={
   produits:{titre:'Inventaire',un:'un article',nouveau:'Nouvel article',tri:'nom',
-    cols:[['image','Photo','img'],['ref','Réf.'],['nom','Désignation'],['categorie','Catégorie'],['prixAchat','Prix d\'achat','m'],['prixVente','Prix de vente','m'],['stock','Stock','stock']],
-    fields:()=>[{k:'ref',label:'Référence'},{k:'nom',label:'Désignation',req:1},{k:'categorie',label:'Catégorie',type:'select',options:CAT_PROD},
+    cols:[['image','Picture','img'],['ref','Code'],['nom','Des.'],['spec','SPEC.'],['ctn','Ctn','n'],['qteCtn','Qty/Ctn','n'],['stock','QTY','stock'],['categorie','Catégorie'],['prixAchat','Prix d\'achat','m'],['prixVente','Prix de vente','m']],
+    fields:()=>[{k:'ref',label:'Code'},{k:'nom',label:'Désignation (Des.)',req:1},{k:'spec',label:'Spécification (SPEC.), ex. 115x1.2x22.2mm',full:1},
+      {k:'ctn',label:'Nombre de cartons (Ctn)',type:'number'},{k:'qteCtn',label:'Quantité par carton (Qty/Ctn)',type:'number'},{k:'stock',label:'Quantité totale en stock (QTY)',type:'number'},{k:'seuil',label:'Seuil d\'alerte',type:'number',def:5},
+      {k:'categorie',label:'Catégorie',type:'select',options:CAT_PROD},
       {k:'fournisseurId',label:'Fournisseur habituel',type:'select',options:[['','Aucun'],...state.fournisseurs.map(f=>[f.id,f.nom])]},
-      {k:'prixAchat',label:'Prix d\'achat',type:'number'},{k:'prixVente',label:'Prix de vente',type:'number'},{k:'stock',label:'Quantité en stock',type:'number'},{k:'seuil',label:'Seuil d\'alerte',type:'number',def:5},{k:'web',label:'Afficher sur le site web',type:'select',options:['Oui','Non'],def:'Oui'}],
+      {k:'prixAchat',label:'Prix d\'achat',type:'number'},{k:'prixVente',label:'Prix de vente',type:'number'},{k:'web',label:'Afficher sur le site web',type:'select',options:['Oui','Non'],def:'Oui'}],
     extra:r=>`<button class="btn sm" data-act="stock" data-id="${r.id}">Ajuster le stock</button>`},
   commandesWeb:{titre:'Commandes web',un:'une commande',nouveau:'Nouvelle commande',tri:'-date',cols:[['date','Date','d'],['ref','Réf.'],['clientNom','Client'],['tel','Téléphone'],['adresse','Adresse'],['resume','Articles'],['total','Total','m'],['statut','Statut']],
     fields:()=>[{k:'clientNom',label:'Client',req:1},{k:'tel',label:'Téléphone',type:'tel'},{k:'adresse',label:'Adresse de livraison',full:1},{k:'resume',label:'Articles commandés',type:'textarea'},{k:'total',label:'Total',type:'number'},{k:'statut',label:'Statut',type:'select',options:['Nouvelle','En préparation','Livrée','Annulée'],def:'Nouvelle'},{k:'note',label:'Note',type:'textarea'}],
@@ -328,6 +331,7 @@ const E={
 };
 function cell(r,[k,,t]){const v=r[k];
   if(t==='img')return `<td>${v?`<img class="thumb" src="${v}" alt="" loading="lazy">`:'<span class="sub">—</span>'}</td>`;
+  if(t==='n')return `<td class="r">${v?grp(v):'<span class="sub">—</span>'}</td>`;
   if(t==='m')return `<td class="r">${grp(v)}</td>`;if(t==='d')return `<td>${fdate(v)}</td>`;
   if(t==='stock'){const low=num(v)<=num(r.seuil);return `<td class="r"><span class="pill ${num(v)<=0?'crit':low?'warn':'ok'}">${grp(v)}</span></td>`}
   if(t==='emp')return `<td><span class="pill ${v==='Parti'?'warn':'ok'}">${esc(v||'Actif')}</span></td>`;
@@ -338,7 +342,7 @@ function tableView(col){const d=E[col];const rows=sorted(state[col].filter(match
   if(!state[col].length)return `<div class="panel"><div class="empty">Aucune fiche pour l'instant.<br><button class="btn pri" data-act="edit" data-col="${col}">${d.nouveau}</button>${col==='produits'?' <button class="btn" data-act="exemples">Ajouter 10 articles d\'exemple</button>':''}</div></div>`;
   let sum='';if(col==='depenses')sum=`<p class="sub">Total affiché : <b>${money(rows.reduce((a,r)=>a+num(r.montant),0))}</b></p>`;
   if(col==='produits')sum=`<p class="sub">Valeur du stock au prix d'achat : <b>${money(state.produits.reduce((a,p)=>a+num(p.stock)*num(p.prixAchat),0))}</b></p>`;
-  return sum+`<div class="panel scroll"><table><thead><tr>${d.cols.map(c=>`<th${c[2]==='m'||c[2]==='stock'?' class="r"':''}>${c[1]}${c[2]==='m'?' ('+esc(cfg().devise)+')':''}</th>`).join('')}<th></th></tr></thead><tbody>
+  return sum+`<div class="panel scroll"><table><thead><tr>${d.cols.map(c=>`<th${c[2]==='m'||c[2]==='stock'||c[2]==='n'?' class="r"':''}>${c[1]}${c[2]==='m'?' ('+esc(cfg().devise)+')':''}</th>`).join('')}<th></th></tr></thead><tbody>
   ${rows.map(r=>`<tr>${d.cols.map(c=>cell(r,c)).join('')}<td class="act">${d.extra?d.extra(r):''}<button class="btn sm" data-act="edit" data-col="${col}" data-id="${r.id}">Modifier</button><button class="btn sm danger" data-act="del" data-col="${col}" data-id="${r.id}">Supprimer</button></td></tr>`).join('')||`<tr><td colspan="9" class="empty">Aucun résultat pour cette recherche.</td></tr>`}
   </tbody></table></div>`}
 function compressImg(file,max=500){return new Promise((res,rej)=>{const rd=new FileReader();rd.onerror=rej;
@@ -350,9 +354,10 @@ function compressImg(file,max=500){return new Promise((res,rej)=>{const rd=new F
 let pImg='';
 function editEntity(col,id,pre){const d=E[col],fields=d.fields(),cur=id?byId(col,id):pre||{},withImg=col==='produits';
   pImg=withImg?(cur.image||''):'';
-  const imgBox=withImg?`<div class="fld full"><span>Photo de l'article (facultatif)</span><div class="logobox"><img id="pimg" alt="Aperçu"${pImg?` src="${pImg}"`:' hidden'}><input type="file" id="pfile" accept="image/*"><button type="button" class="btn sm danger" id="pdel"${pImg?'':' hidden'}>Retirer la photo</button></div></div>`:'';
-  openModal({title:id?'Modifier':d.nouveau,body:formHTML(fields,cur)+imgBox,submit:async()=>{const v=readForm(fields);if(withImg)v.image=pImg;await store.save(col,id||null,{...strip(cur),...v});closeModal();toast('Enregistré')}});
+  const imgBox=withImg?`<div class="fld full" style="margin-bottom:12px"><span>Picture : photo de l'article (facultatif)</span><div class="logobox"><img id="pimg" alt="Aperçu"${pImg?` src="${pImg}"`:' hidden'}><input type="file" id="pfile" accept="image/*"><button type="button" class="btn sm danger" id="pdel"${pImg?'':' hidden'}>Retirer la photo</button></div></div>`:'';
+  openModal({title:id?'Modifier':d.nouveau,body:imgBox+formHTML(fields,cur)+(withImg?'<p class="sub" style="margin:10px 0 0">QTY = Ctn × Qty/Ctn : calculé automatiquement quand vous remplissez les deux champs, vous pouvez le corriger.</p>':''),submit:async()=>{const v=readForm(fields);if(withImg)v.image=pImg;await store.save(col,id||null,{...strip(cur),...v});closeModal();toast('Enregistré')}});
   if(withImg){
+    const calc=()=>{const a=num($('#f_ctn').value),b=num($('#f_qteCtn').value);if(a>0&&b>0)$('#f_stock').value=a*b};$('#f_ctn').oninput=calc;$('#f_qteCtn').oninput=calc;
     $('#pfile').onchange=async e=>{const f=e.target.files[0];if(!f)return;
       if(!/^image\//.test(f.type)){toast('Choisissez un fichier image (PNG ou JPG).',true);e.target.value='';return}
       try{pImg=await compressImg(f);const im=$('#pimg');im.src=pImg;im.hidden=false;$('#pdel').hidden=false}catch(err){toast('Cette image ne peut pas être lue.',true)}};
@@ -377,13 +382,13 @@ function openEditor(kind,pre={}){
   openModal({title,wide:true,label,submit:saveEditor,body:head+(state.produits.length?`<div id="ed-pick"><input type="search" id="ed-q" placeholder="Choisir un article par photo : tapez un nom pour filtrer…" aria-label="Rechercher un article"><div class="pks" id="pk-list"></div></div>`:'')+`<div class="scroll"><table id="ed-lines"></table></div><div><button type="button" class="btn ghost sm" data-act="edAdd">+ Ajouter une ligne</button></div><div class="tot" id="ed-tot"></div>`+tail});
   edPick();edLines()}
 function edPick(){const box=$('#pk-list');if(!box)return;const q=($('#ed-q').value||'').trim().toLowerCase(),buy=ed.kind==='commande';
-  const rows=sorted(state.produits,'nom').filter(p=>!q||(p.nom+' '+(p.ref||'')).toLowerCase().includes(q)).slice(0,40);
-  box.innerHTML=rows.map(p=>`<button type="button" class="pk${ed.kind==='facture'&&num(p.stock)<=0?' dim':''}" data-act="pick" data-id="${p.id}">${p.image?`<img src="${p.image}" alt="">`:`<span class="ph">${esc((p.nom||'?').charAt(0).toUpperCase())}</span>`}<b>${esc(p.nom)}</b><small>${ed.kind==='livraison'?'':grp(buy?p.prixAchat:p.prixVente)+' · '}stock ${grp(p.stock)}</small></button>`).join('')||'<span class="sub">Aucun article trouvé.</span>'}
+  const rows=sorted(state.produits,'nom').filter(p=>!q||(pname(p)+' '+(p.ref||'')).toLowerCase().includes(q)).slice(0,40);
+  box.innerHTML=rows.map(p=>`<button type="button" class="pk${ed.kind==='facture'&&num(p.stock)<=0?' dim':''}" data-act="pick" data-id="${p.id}">${p.image?`<img src="${p.image}" alt="">`:`<span class="ph">${esc((p.nom||'?').charAt(0).toUpperCase())}</span>`}<b>${esc(pname(p))}</b><small>${ed.kind==='livraison'?'':grp(buy?p.prixAchat:p.prixVente)+' · '}stock ${grp(p.stock)}</small></button>`).join('')||'<span class="sub">Aucun article trouvé.</span>'}
 function edLines(){const priced=ed.kind!=='livraison';
   $('#ed-lines').innerHTML=`<thead><tr><th>Article</th><th class="r">Quantité</th>${priced?'<th class="r">Prix unitaire</th><th class="r">Montant</th>':''}<th></th></tr></thead><tbody>`+
   ed.lignes.map((l,i)=>{const known=state.produits.some(p=>p.id===l.produitId);
     const pp=byId('produits',l.produitId),th=pp&&pp.image?`<img class="thumb" src="${pp.image}" alt="">`:'<span class="thumb"></span>';
-    return `<tr><td><div class="lnp">${th}<select data-i="${i}" data-edf="produitId" aria-label="Article"><option value="">Choisir un article…</option>${!known&&l.nom?`<option value="${esc(l.produitId)}" selected>${esc(l.nom)}</option>`:''}${sorted(state.produits,'nom').map(p=>`<option value="${p.id}"${p.id===l.produitId?' selected':''}>${esc(p.nom)}${ed.kind==='facture'?' — stock '+grp(p.stock):''}</option>`).join('')}</select></div></td>
+    return `<tr><td><div class="lnp">${th}<select data-i="${i}" data-edf="produitId" aria-label="Article"><option value="">Choisir un article…</option>${!known&&l.nom?`<option value="${esc(l.produitId)}" selected>${esc(l.nom)}</option>`:''}${sorted(state.produits,'nom').map(p=>`<option value="${p.id}"${p.id===l.produitId?' selected':''}>${esc(pname(p))}${ed.kind==='facture'?' — stock '+grp(p.stock):''}</option>`).join('')}</select></div></td>
     <td><input type="number" min="0" step="any" data-i="${i}" data-edf="qte" value="${l.qte}" aria-label="Quantité"></td>
     ${priced?`<td><input type="number" min="0" step="any" data-i="${i}" data-edf="prix" value="${l.prix}" aria-label="Prix unitaire"></td><td class="r" id="lt-${i}">${grp(lineTotal(l))}</td>`:''}
     <td><button type="button" class="btn sm danger" data-act="edDel" data-id="${i}" aria-label="Retirer la ligne">Retirer</button></td></tr>`}).join('')+'</tbody>';
@@ -397,7 +402,7 @@ function edTot(){const box=$('#ed-tot');if(!box||ed.kind==='livraison'){if(box)b
   box.innerHTML=`<span>Sous-total</span><span>${money(sous)}</span><b>Total à payer</b><b>${money(total)}</b><span>Reste dû</span><span>${money(Math.max(0,reste))}</span>`}
 $('#mform').addEventListener('input',e=>{const t=e.target;if(!ed)return;
   if(t.dataset.edf){const l=ed.lignes[+t.dataset.i];
-    if(t.dataset.edf==='produitId'){const p=byId('produits',t.value);l.produitId=t.value;l.nom=p?p.nom:'';l.prix=p?num(ed.kind==='commande'?p.prixAchat:p.prixVente):0;edLines();return}
+    if(t.dataset.edf==='produitId'){const p=byId('produits',t.value);l.produitId=t.value;l.nom=p?pname(p):'';l.prix=p?num(ed.kind==='commande'?p.prixAchat:p.prixVente):0;edLines();return}
     l[t.dataset.edf]=num(t.value);const c=$('#lt-'+t.dataset.i);if(c)c.textContent=grp(lineTotal(l));edTot()}
   else if(t.id==='f_paye'){ed.payeAuto=false;edTot()}
   else if(t.id==='f_remise')edTot();
@@ -408,7 +413,7 @@ async function saveEditor(){
   const date=$('#f_date').value||today();
   if(ed.kind==='facture'){
     const need={};lignes.forEach(l=>need[l.produitId]=(need[l.produitId]||0)+l.qte);
-    for(const pid in need){const p=byId('produits',pid);if(p&&need[pid]>num(p.stock))throw {message:`stock insuffisant pour « ${p.nom} » (${grp(p.stock)} en stock). Ajustez le stock dans l'inventaire ou réduisez la quantité`}}
+    for(const pid in need){const p=byId('produits',pid);if(p&&need[pid]>num(p.stock))throw {message:`stock insuffisant pour « ${pname(p)} » (${grp(p.stock)} en stock). Ajustez le stock dans l'inventaire ou réduisez la quantité`}}
     const nom=$('#f_client').value.trim(),cl=state.clients.find(c=>c.nom.toLowerCase()===nom.toLowerCase());
     const sous=lignes.reduce((a,l)=>a+lineTotal(l),0),remise=Math.min(sous,num($('#f_remise').value)),total=sous-remise,paye=Math.min(total,num($('#f_paye').value)),mode=$('#f_mode').value,bl=$('#f_bl').checked;
     const f={num:nextNum('factures','FAC'),date,clientId:cl?cl.id:'',clientNom:nom||'Client comptoir',lignes,remise,total,paye,mode};
@@ -530,7 +535,7 @@ function dashboard(){const t=today(),mo=t.slice(0,7),F=state.factures;
     <div class="tile"><span>Dû par les clients</span><strong>${money(du)}</strong><em>${F.filter(f=>num(f.total)-num(f.paye)>0).length} facture(s) à encaisser</em></div></div>
   <div class="cols">
     <div class="panel"><header><h2>Ventes des 7 derniers jours</h2></header><div class="bars">${days.map(d=>`<div title="${fdate(d.k)} : ${grp(d.v)}">${d.v?short(d.v):''}<u style="height:${Math.round(d.v/mx*78)}%"></u>${d.k.slice(8)}/${d.k.slice(5,7)}</div>`).join('')}</div></div>
-    <div class="panel"><header><h2>Stock à réapprovisionner</h2><span class="pill ${low.length?'crit':'ok'}">${low.length}</span></header>${low.length?`<div class="scroll"><table><tbody>${low.slice(0,8).map(p=>`<tr><td>${esc(p.nom)}</td><td class="r"><span class="pill ${num(p.stock)<=0?'crit':'warn'}">${grp(p.stock)}</span></td><td class="r sub">seuil ${grp(p.seuil)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">Aucun article sous son seuil d'alerte.</div>`}</div>
+    <div class="panel"><header><h2>Stock à réapprovisionner</h2><span class="pill ${low.length?'crit':'ok'}">${low.length}</span></header>${low.length?`<div class="scroll"><table><tbody>${low.slice(0,8).map(p=>`<tr><td>${esc(pname(p))}</td><td class="r"><span class="pill ${num(p.stock)<=0?'crit':'warn'}">${grp(p.stock)}</span></td><td class="r sub">seuil ${grp(p.seuil)}</td></tr>`).join('')}</tbody></table></div>`:`<div class="empty">Aucun article sous son seuil d'alerte.</div>`}</div>
   </div>
   <div class="panel"><header><h2>Dernières ventes</h2><a href="#ventes">Tout voir</a></header>${F.length?`<div class="scroll"><table><tbody>${sorted(F,'-date').slice(0,6).map(f=>{const r=num(f.total)-num(f.paye);return `<tr><td>${esc(f.num)}</td><td>${fdate(f.date)}</td><td>${esc(f.clientNom)}</td><td class="r">${money(f.total)}</td><td><span class="pill ${r<=0?'ok':num(f.paye)>0?'warn':'crit'}">${r<=0?'Payée':num(f.paye)>0?'Partielle':'Impayée'}</span></td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">Aucune vente enregistrée.</div>`}</div>`}
 const CFG_FIELDS=[{k:'nom',label:'Nom de la boutique',req:1},{k:'tel',label:'Téléphone'},{k:'email',label:'E-mail'},{k:'whatsapp',label:'WhatsApp pour les commandes du site (avec indicatif, ex. 224620000000)'},{k:'ville',label:'Ville'},{k:'adresse',label:'Adresse',full:1},{k:'rccm',label:'RCCM / NIF (affiché sur les documents)',full:1},{k:'devise',label:'Devise (sigle)',req:1},{k:'deviseNom',label:'Devise en toutes lettres',req:1},{k:'pied',label:'Message en bas des factures',full:1}];
@@ -569,7 +574,7 @@ const A={
   exemples:()=>run(async()=>{const ex=[['MAR-500','Marteau de charpentier 500 g',0,45000,65000,20],['TRV-J6','Jeu de 6 tournevis',0,60000,85000,15],['PIN-UNI','Pince universelle 180 mm',0,35000,50000,18],['CLE-MOL','Clé à molette 250 mm',0,55000,80000,12],['SCI-MET','Scie à métaux 300 mm',0,40000,60000,10],['PER-750','Perceuse à percussion 750 W',1,550000,720000,6],['MEU-115','Meuleuse d\'angle 115 mm',1,380000,495000,5],['MET-5M','Mètre ruban 5 m',3,15000,25000,40],['NIV-60','Niveau à bulle 60 cm',3,50000,75000,8],['DIS-115','Disque à tronçonner 115 mm',4,6000,10000,3]];
     for(const e of ex)await store.save('produits',null,{ref:e[0],nom:e[1]+' (exemple)',categorie:CAT_PROD[e[2]],fournisseurId:'',prixAchat:e[3],prixVente:e[4],stock:e[5],seuil:5});toast('10 articles d\'exemple ajoutés')}),
   stock:id=>{const p=byId('produits',id),fl=[{k:'sens',label:'Mouvement',type:'select',options:[['+','Entrée (ajouter au stock)'],['-','Sortie (retirer du stock)'],['=','Inventaire : fixer la quantité comptée']]},{k:'qte',label:'Quantité',type:'number',req:1}];
-    openModal({title:'Ajuster le stock : '+p.nom,body:`<p class="sub">Stock actuel : <b>${grp(p.stock)}</b></p>`+formHTML(fl),submit:async()=>{const v=readForm(fl),s=v.sens==='+'?num(p.stock)+v.qte:v.sens==='-'?num(p.stock)-v.qte:v.qte;await store.save('produits',id,{...p,stock:s});closeModal();toast('Stock mis à jour : '+grp(s))}})},
+    openModal({title:'Ajuster le stock : '+pname(p),body:`<p class="sub">Stock actuel : <b>${grp(p.stock)}</b></p>`+formHTML(fl),submit:async()=>{const v=readForm(fl),s=v.sens==='+'?num(p.stock)+v.qte:v.sens==='-'?num(p.stock)-v.qte:v.qte;await store.save('produits',id,{...p,stock:s});closeModal();toast('Stock mis à jour : '+grp(s))}})},
   newFacture:()=>{if(!state.produits.length){toast('Ajoutez d\'abord des articles dans l\'inventaire.',true);location.hash='inventaire';return}openEditor('facture')},
   newCommande:id=>{if(!state.fournisseurs.length){toast('Ajoutez d\'abord un fournisseur.',true);location.hash='fournisseurs';return}openEditor('commande',{fournisseurId:id||''})},
   newLivraison:()=>openEditor('livraison'),
@@ -577,7 +582,7 @@ const A={
   pick:id=>{const p=byId('produits',id);if(!p||!ed)return;const price=ed.kind==='livraison'?0:num(ed.kind==='commande'?p.prixAchat:p.prixVente);
     const same=ed.lignes.find(l=>l.produitId===id);
     if(same)same.qte=num(same.qte)+1;
-    else{const e=ed.lignes.find(l=>!l.produitId);const n={produitId:p.id,nom:p.nom,qte:1,prix:price};if(e)Object.assign(e,n);else ed.lignes.push(n)}
+    else{const e=ed.lignes.find(l=>!l.produitId);const n={produitId:p.id,nom:pname(p),qte:1,prix:price};if(e)Object.assign(e,n);else ed.lignes.push(n)}
     edLines()},
   edAdd:()=>{ed.lignes.push({produitId:'',nom:'',qte:1,prix:0});edLines()},
   edDel:i=>{ed.lignes.splice(+i,1);if(!ed.lignes.length)ed.lignes.push({produitId:'',nom:'',qte:1,prix:0});edLines()},
